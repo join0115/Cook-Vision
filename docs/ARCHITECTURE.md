@@ -30,7 +30,7 @@
                                     ▼
 [Raspberry Pi] --마이크 입력--> Google STT --재료명--> 소켓으로 Jetson에 전송
       │                                                        │
-      │                              <--"있음/없음" + n시 방향-- │
+      │                       <--한 줄 응답 "있음|3" / "없음"-- │
       ▼
   안내 음성(mp3/wav) 재생 (재료명 → 방향 순서)
 ```
@@ -42,6 +42,8 @@
 
 - `jetson/ingredient_locator_server.py` (원본 JetDo.py) — 소켓 **서버**입니다. 재료명을
   받아 YOLOv5 탐지 후 "재료 있음/없음" + 시 방향을 응답합니다.
+  (2026-12 정리: 응답을 `있음|3\n` 같은 한 줄로 묶었습니다. 형식은 `jetson/server_protocol.py`,
+  해석은 `pi/client_protocol.py`에 있고 테스트로 서로 맞는지 확인합니다.)
 - `pi/ingredient_locator_client.py` (원본 PiDo.py) — 소켓 **클라이언트**입니다. Google
   STT로 재료명을 인식해 서버에 전송하고, 응답을 받아 안내 음성을 재생합니다.
 

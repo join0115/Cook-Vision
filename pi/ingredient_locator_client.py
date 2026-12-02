@@ -9,6 +9,10 @@
   - GCP 인증 파일 경로, 젯슨 IP/포트, 오디오 장치 index를 config.py(환경변수)로 이동
     → 원본에는 실제 GCP 프로젝트 ID가 파일명에 노출된 절대경로가 하드코딩되어 있었음 (스크러빙 완료)
   - busy-wait(`while True: pass`)로 스레드를 살려두던 record_audio()를 유지하되 주석으로 한계 명시
+  - 재료 이름을 YOLO 클래스 이름(eggs/friedeggs)으로 보내도록 수정 → client_protocol.match_ingredient
+    (원본은 "Egg"/"FriedEgg" 를 보내 계란류는 절대 찾을 수 없었음)
+  - 응답을 줄 단위로 읽도록 수정 → client_protocol.parse_response
+    (원본은 recv() 두 번으로 나눠 받아, TCP 특성상 두 메시지가 붙어 오면 안내가 꼬일 수 있었음)
 
 docs/KNOWN_ISSUES.md에 기록된 미해결 사항:
   - 음성 안내 파일 경로가 실제 assets/voice 폴더 구조와 일부 어긋난다.
@@ -34,6 +38,8 @@ from config import (
 )
 import socket
 import subprocess
+
+from client_protocol import match_ingredient, parse_response
 
 if GOOGLE_APPLICATION_CREDENTIALS:
     os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = GOOGLE_APPLICATION_CREDENTIALS
@@ -89,50 +95,41 @@ def transcribe_streaming():
     return None
 
 
-ingredient_mapping = {
-    "bread": "Bread",
-    "cheese": "Cheese",
-    "ham": "Ham",
-    "egg": "Egg",
-    "fried egg": "FriedEgg",
-    "lettuce": "Lettuce",
-    "tomato": "Tomato",
-}
-
-
 def main() -> None:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         print("Jetson Nano 연결 시도 중...")
         s.connect((JETSON_HOST, JETSON_PORT))
         print("Jetson Nano 연결 성공!")
+        reader = s.makefile("r", encoding="utf-8")   # 응답을 한 줄씩 읽기 위한 래퍼
 
         while True:
             play_audio(voice_path("step_4", "1.wav"))
 
             ingredient_command = transcribe_streaming()
             if ingredient_command:
-                ingredient_command = ingredient_command.lower()
-                ingredient = ingredient_mapping.get(ingredient_command, None)
+                ingredient = match_ingredient(ingredient_command)
 
                 if ingredient is None:
                     play_audio(voice_path("step_4", "invalid_ingredient.wav"))
                     continue
 
-                print(f"선택된 재료: {ingredient}")
-                s.sendall(ingredient.encode())
+                print(f"선택된 재료: {ingredient.class_name}")
+                s.sendall(ingredient.class_name.encode())
 
                 try:
-                    response = s.recv(1024).decode().strip()
+                    line = reader.readline()
+                    if not line:
+                        raise socket.error("서버가 연결을 닫음")
+                    response = parse_response(line)
                     print(f"서버 응답: {response}")
 
-                    if response == "재료 있음":
+                    if response.found:
                         play_audio(voice_path("step_4", "2.wav"))
-                        direction = s.recv(1024).decode().strip()
-                        print(f"{ingredient} 방향: {direction}")
+                        print(f"{ingredient.class_name} 방향: {response.direction}")
 
-                        play_audio(voice_path("ingredients", f"{ingredient}.wav"))
+                        play_audio(voice_path("ingredients", f"{ingredient.voice_name}.wav"))
                         play_audio(voice_path("step_4", "3.wav"))
-                        play_audio(voice_path("clock", f"{direction}.wav"))
+                        play_audio(voice_path("clock", f"{response.direction}.wav"))
                     else:
                         play_audio(voice_path("step_4", "4.wav"))
                         break

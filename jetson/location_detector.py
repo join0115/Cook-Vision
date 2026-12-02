@@ -7,7 +7,7 @@
 원본: 베트남 코드/jetson/location_detector.py
 정리하며 수정한 부분:
   - 하드코딩된 스트림 URL/모델 경로를 config.py(환경변수)로 이동
-  - 12시 방향 판정 버그 수정 (자세한 설명은 ingredient_locator_server.py 참고)
+  - 12시 방향 판정 버그, 방향 180° 회전 버그 수정 → geometry.py 로 계산 통합
 
 참고(docs/KNOWN_ISSUES.md에도 기록):
   "정리된 버전"으로 보였던 캡스톤 코드 파일/location_detector.py 쪽에는
@@ -15,7 +15,6 @@
   해당 버그가 없어서, 이쪽을 기준으로 정리했다.
 """
 
-import math
 import sys
 
 import cv2
@@ -23,6 +22,7 @@ import numpy as np
 import torch
 
 from config import CAMERA_STREAM_URL, CLASS_NAMES, MODEL_WEIGHTS_PATH, YOLOV5_REPO_PATH
+from geometry import clock_direction
 
 sys.path.insert(0, YOLOV5_REPO_PATH)
 from models.experimental import attempt_load  # noqa: E402
@@ -30,17 +30,6 @@ from utils.datasets import letterbox  # noqa: E402
 from utils.general import non_max_suppression, scale_coords  # noqa: E402
 
 DISPLAY_CLASS_NAMES = [name.capitalize() for name in CLASS_NAMES]
-
-
-def angle_to_clock_label(angle: float) -> str:
-    if angle >= 345 or angle < 15:
-        return "12시 방향"
-    for hour in range(1, 12):
-        lower = 15 + (hour - 1) * 30
-        upper = lower + 30
-        if lower <= angle < upper:
-            return f"{hour}시 방향"
-    return "12시 방향"
 
 
 def main() -> None:
@@ -88,20 +77,16 @@ def main() -> None:
                     cv2.rectangle(frame, (int(xyxy[0]), int(xyxy[1])), (int(xyxy[2]), int(xyxy[3])), (255, 0, 0), 2)
                     cv2.putText(frame, label, (int(xyxy[0]), int(xyxy[1]) - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 0, 0), 2)
 
-                    center_x, center_y = (xyxy[0] + xyxy[2]) / 2, (xyxy[1] + xyxy[3]) / 2
+                    center_x, center_y = float(xyxy[0] + xyxy[2]) / 2, float(xyxy[1] + xyxy[3]) / 2
                     if DISPLAY_CLASS_NAMES[int(cls)] == "Hand":
                         hand_position = (center_x, center_y)
                     else:
                         other_objects.append((DISPLAY_CLASS_NAMES[int(cls)], center_x, center_y))
 
         if hand_position:
-            hand_x, hand_y = hand_position
             for obj_name, obj_x, obj_y in other_objects:
-                angle = math.degrees(math.atan2(obj_y - hand_y, obj_x - hand_x)) - 90
-                if angle < 0:
-                    angle += 360
-                direction = angle_to_clock_label(angle)
-                print(f"{obj_name}는 Hand의 {direction}에 있습니다.")
+                direction = clock_direction(hand_position, (obj_x, obj_y))
+                print(f"{obj_name}는 Hand의 {direction}시 방향에 있습니다.")
 
         cv2.imshow("Stream", frame)
         if cv2.waitKey(1) & 0xFF == ord("q"):
